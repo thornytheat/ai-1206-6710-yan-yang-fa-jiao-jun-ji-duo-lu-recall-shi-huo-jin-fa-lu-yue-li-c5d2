@@ -14,6 +14,7 @@ from biogas_strain_recall.core import BioWalStore, BiogasStoreError
 from biogas_strain_recall.culture_tri_hit import CultureTriHitService, StrainBatchRecord
 from biogas_strain_recall.digester_req_in import DigesterParseError, DigesterRequestService
 from biogas_strain_recall.drum_quota_alloc import DrumQuotaAllocService
+from biogas_strain_recall.fulfillment_confirm import FulfillmentConfirmService
 from biogas_strain_recall.strain_ips_rank import StrainIpsRankService
 from biogas_strain_recall.strain_ship_log import StrainShipLogService
 from biogas_strain_recall.thermal_kill_gate import ThermalKillGateService
@@ -63,17 +64,25 @@ class BiogasRecallPipeline:
         )
         self.drum_alloc = DrumQuotaAllocService()
         self.ship_log = StrainShipLogService(store=self.store)
+        self.fulfillment = FulfillmentConfirmService(
+            store=self.store,
+            req_service=self.req_service,
+            rule_vault=self.rule_vault,
+            tri_hit=self.tri_hit,
+            thermal_gate=self.thermal_gate,
+            ips_rank=self.ips_rank,
+            drum_alloc=self.drum_alloc,
+        )
 
     def default_batches(self) -> tuple[StrainBatchRecord, ...]:
         inv_path = self.sample_dir / "culture_inventory_batches.json"
         return self.tri_hit.load_batches(inv_path)
 
-    def execute_recall(
+    def _run_pipeline(
         self,
         request_payload: dict[str, Any],
-        custom_batches: Sequence[dict[str, Any]] | None = None,
-        top_k: int = 20,
-        archive: bool = True,
+        custom_batches: Sequence[dict[str, Any]] | None,
+        top_k: int,
     ) -> dict[str, Any]:
         req = self.req_service.ingest_single(request_payload)
         policy = self.rule_vault.current_policy()
@@ -102,13 +111,33 @@ class BiogasRecallPipeline:
             rank_result=rank_res,
             target_drums=req.target_drums,
         )
+        return {
+            "req": req,
+            "policy": policy,
+            "batches": batches,
+            "recall_res": recall_res,
+            "gate_res": gate_res,
+            "rank_res": rank_res,
+            "alloc_plan": alloc_plan,
+        }
+
+    def execute_recall(
+        self,
+        request_payload: dict[str, Any],
+        custom_batches: Sequence[dict[str, Any]] | None = None,
+        top_k: int = 20,
+        archive: bool = True,
+    ) -> dict[str, Any]:
+        staged = self._run_pipeline(request_payload, custom_batches, top_k)
+        req = staged["req"]
+        policy = staged["policy"]
         archived_dict: dict[str, Any] | None = None
         if archive:
             archived = self.ship_log.archive_fulfillment(
                 request=req,
                 policy=policy,
-                gate_outcome=gate_res,
-                alloc_plan=alloc_plan,
+                gate_outcome=staged["gate_res"],
+                alloc_plan=staged["alloc_plan"],
             )
             archived_dict = archived.to_dict()
 
@@ -118,11 +147,61 @@ class BiogasRecallPipeline:
                 "rule_version": policy.rule_version,
                 "config_hash": policy.config_hash,
             },
-            "recall": recall_res.to_dict(),
-            "thermal_gate": gate_res.to_dict(),
-            "ips_ranking": rank_res.to_dict(),
-            "drum_allocation": alloc_plan.to_dict(),
+            "recall": staged["recall_res"].to_dict(),
+            "thermal_gate": staged["gate_res"].to_dict(),
+            "ips_ranking": staged["rank_res"].to_dict(),
+            "drum_allocation": staged["alloc_plan"].to_dict(),
             "archive_record": archived_dict,
+        }
+
+    def execute_trial(
+        self,
+        request_payload: dict[str, Any],
+        custom_batches: Sequence[dict[str, Any]] | None = None,
+        top_k: int = 20,
+    ) -> dict[str, Any]:
+        """Run recall as a trial: compute the allocation plan and persist it without stock deduction."""
+        staged = self._run_pipeline(request_payload, custom_batches, top_k)
+        req = staged["req"]
+        policy = staged["policy"]
+        # Stock catalog is registered for reconciliation; trial itself never decrements drums.
+        self.fulfillment.initialize_stock_from_catalog(staged["batches"])
+        trial = self.fulfillment.persist_trial(
+            request_payload=request_payload,
+            custom_batches=list(custom_batches) if custom_batches is not None else None,
+            alloc_plan=staged["alloc_plan"],
+            gate_outcome=staged["gate_res"],
+            policy=policy,
+        )
+        return {
+            "request": req.to_dict(),
+            "policy": {
+                "rule_version": policy.rule_version,
+                "config_hash": policy.config_hash,
+            },
+            "recall": staged["recall_res"].to_dict(),
+            "thermal_gate": staged["gate_res"].to_dict(),
+            "ips_ranking": staged["rank_res"].to_dict(),
+            "drum_allocation": staged["alloc_plan"].to_dict(),
+            "archive_record": None,
+            "trial_plan": trial.to_dict(),
+            "stock_after_trial": self.fulfillment.stock_summary().to_dict(),
+        }
+
+    def confirm_trial_shipment(
+        self,
+        request_id: str,
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        """Confirm a persisted trial into a reconciled write-off order with atomic stock deduction."""
+        order = self.fulfillment.confirm_shipment(
+            request_id,
+            default_batches_provider=self.default_batches,
+            idempotency_key=idempotency_key,
+        )
+        return {
+            "writeoff_order": order.to_dict(),
+            "stock_after_confirm": self.fulfillment.stock_summary().to_dict(),
         }
 
     def run_nominal_demo(self) -> dict[str, Any]:
@@ -170,6 +249,16 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p_recall.add_argument("--request-file", required=True, help="Path to digester request JSON object")
     p_recall.add_argument("--top-k", type=int, default=20, help="Max RRF candidates")
 
+    p_trial = sub.add_parser("trial", help="Persist a trial allocation plan without deducting warehouse stock")
+    p_trial.add_argument("--request-file", required=True, help="Path to digester request JSON object")
+    p_trial.add_argument("--top-k", type=int, default=20, help="Max RRF candidates")
+
+    p_confirm = sub.add_parser("confirm", help="Confirm a trial into a reconciled write-off order (idempotent)")
+    p_confirm.add_argument("--request-id", required=True, help="request_id of the persisted trial plan")
+    p_confirm.add_argument("--idempotency-key", default=None, help="Optional idempotency key (defaults to request_id)")
+
+    sub.add_parser("stock", help="Show warehouse drum balances and reconciliation totals")
+
     p_pub = sub.add_parser("publish", help="Publish a new viability/IPS policy version")
     p_pub.add_argument("--expected-version", type=int, required=True)
     p_pub.add_argument("--policy-file", required=True, help="JSON file with policy fields")
@@ -203,6 +292,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "recall":
             payload = json.loads(Path(args.request_file).read_text(encoding="utf-8"))
             result = pipeline.execute_recall(payload, top_k=args.top_k)
+        elif args.command == "trial":
+            payload = json.loads(Path(args.request_file).read_text(encoding="utf-8"))
+            result = pipeline.execute_trial(payload, top_k=args.top_k)
+        elif args.command == "confirm":
+            result = pipeline.confirm_trial_shipment(
+                request_id=args.request_id,
+                idempotency_key=args.idempotency_key,
+            )
+        elif args.command == "stock":
+            result = pipeline.fulfillment.stock_summary().to_dict()
         elif args.command == "publish":
             policy_dict = json.loads(Path(args.policy_file).read_text(encoding="utf-8"))
             receipt = pipeline.rule_vault.publish(

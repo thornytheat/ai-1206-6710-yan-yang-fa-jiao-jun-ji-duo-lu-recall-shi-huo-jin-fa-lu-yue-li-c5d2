@@ -83,6 +83,32 @@ class InvalidGraphCycleError(BiogasStoreError):
         )
 
 
+class TrialPlanNotFoundError(BiogasStoreError):
+    """Raised when shipment confirmation references an unknown or unpersisted trial plan."""
+
+    def __init__(self, request_id: str) -> None:
+        super().__init__(
+            error_code="BSR_TRIAL_PLAN_NOT_FOUND",
+            message=f"No persisted trial allocation plan for request '{request_id}'",
+            http_status=404,
+            detail={"request_id": request_id},
+        )
+
+
+class InsufficientStockError(BiogasStoreError):
+    """Raised when a write transaction would ship more drums than a batch's available remainder."""
+
+    def __init__(self, batch_id: str, requested: int, available: int) -> None:
+        super().__init__(
+            error_code="BSR_INSUFFICIENT_STOCK",
+            message=(
+                f"Batch '{batch_id}' cannot ship {requested} drums: only {available} available"
+            ),
+            http_status=409,
+            detail={"batch_id": batch_id, "requested_drums": requested, "available_drums": available},
+        )
+
+
 def utc_now_iso() -> str:
     """Return current UTC timestamp in canonical ISO-8601 Z format."""
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -325,6 +351,80 @@ class BioWalStore:
                     affected_modules_json TEXT NOT NULL,
                     created_at_utc TEXT NOT NULL
                 );
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS strain_stock_ledger (
+                    batch_id TEXT PRIMARY KEY,
+                    consortium_name TEXT NOT NULL,
+                    regime TEXT NOT NULL,
+                    initial_drums INTEGER NOT NULL,
+                    available_drums INTEGER NOT NULL,
+                    reserved_drums INTEGER NOT NULL DEFAULT 0,
+                    shipped_drums INTEGER NOT NULL DEFAULT 0,
+                    updated_at_utc TEXT NOT NULL
+                );
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS stock_movement_journal (
+                    movement_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    request_id TEXT NOT NULL,
+                    writeoff_no TEXT,
+                    batch_id TEXT NOT NULL,
+                    movement_type TEXT NOT NULL,
+                    drums_delta INTEGER NOT NULL,
+                    balance_after INTEGER NOT NULL,
+                    reason TEXT NOT NULL,
+                    created_at_utc TEXT NOT NULL
+                );
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS trial_allocation_plans (
+                    request_id TEXT PRIMARY KEY,
+                    plant_id TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    rule_version INTEGER NOT NULL,
+                    config_hash TEXT NOT NULL,
+                    request_json TEXT NOT NULL,
+                    custom_batches_json TEXT,
+                    alloc_plan_json TEXT NOT NULL,
+                    gate_outcome_json TEXT NOT NULL,
+                    created_at_utc TEXT NOT NULL,
+                    confirmed_at_utc TEXT
+                );
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS writeoff_orders (
+                    writeoff_no TEXT PRIMARY KEY,
+                    request_id TEXT NOT NULL UNIQUE,
+                    plant_id TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    rule_version INTEGER NOT NULL,
+                    config_hash TEXT NOT NULL,
+                    target_drums INTEGER NOT NULL,
+                    total_shipped_drums INTEGER NOT NULL,
+                    retained_drums INTEGER NOT NULL,
+                    reallocated_drums INTEGER NOT NULL,
+                    shortfall_drums INTEGER NOT NULL,
+                    lines_json TEXT NOT NULL,
+                    quarantine_json TEXT NOT NULL,
+                    trial_snapshot_json TEXT NOT NULL,
+                    idempotency_key TEXT NOT NULL,
+                    created_at_utc TEXT NOT NULL
+                );
+                """
+            )
+            conn.execute(
+                """
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_writeoff_idempotency_key
+                ON writeoff_orders (idempotency_key);
                 """
             )
 

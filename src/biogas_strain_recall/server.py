@@ -18,6 +18,10 @@ ROUTE_CATALOG: list[dict[str, str]] = [
     {"method": "GET", "path": "/healthz", "description": "Service health, WAL mode, and active config_hash"},
     {"method": "GET", "path": "/routes", "description": "HTTP API route and CLI subcommand manifest"},
     {"method": "POST", "path": "/api/strain/recall", "description": "Multi-path recall, thermal gate, IPS ranking, and drum allocation"},
+    {"method": "POST", "path": "/api/strain/trial", "description": "Trial allocation: persist allocation plan without deducting warehouse stock"},
+    {"method": "POST", "path": "/api/strain/confirm", "description": "Confirm a trial into an idempotent write-off order and deduct stock atomically"},
+    {"method": "GET", "path": "/api/strain/writeoff", "description": "Fetch a confirmed write-off order by request_id"},
+    {"method": "GET", "path": "/api/strain/stock", "description": "Warehouse drum balances and reconciliation totals"},
     {"method": "POST", "path": "/api/strain/rules/publish", "description": "Optimistic-locked viability/IPS rule publish"},
     {"method": "POST", "path": "/api/strain/rules/rollback", "description": "Optimistic-locked rule rollback to target version"},
     {"method": "GET", "path": "/api/strain/shiplog", "description": "Archived live-culture pools and thermal quarantine ledger"},
@@ -77,7 +81,7 @@ class BiogasRequestHandler(BaseHTTPRequestHandler):
 
     def _handle_domain_error(self, exc: Exception) -> None:
         if isinstance(exc, (BiogasStoreError, DigesterParseError, RuleValidationError)):
-            self._send_json(HTTPStatus.BAD_REQUEST, exc.to_dict())
+            self._send_json(getattr(exc, "http_status", HTTPStatus.BAD_REQUEST), exc.to_dict())
             return
         if isinstance(exc, (KeyError, TypeError, ValueError)):
             self._send_json(
@@ -115,7 +119,7 @@ class BiogasRequestHandler(BaseHTTPRequestHandler):
                     {
                         "service": "biogas-strain-recall",
                         "routes": ROUTE_CATALOG,
-                        "cli_subcommands": ["demo", "degraded", "recall", "publish", "rollback", "shiplog"],
+                        "cli_subcommands": ["demo", "degraded", "recall", "trial", "confirm", "stock", "publish", "rollback", "shiplog"],
                     },
                 )
                 return
@@ -143,6 +147,34 @@ class BiogasRequestHandler(BaseHTTPRequestHandler):
                 )
                 return
 
+            if parsed.path == "/api/strain/stock":
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"stock": pipeline.fulfillment.stock_summary().to_dict()},
+                )
+                return
+
+            if parsed.path == "/api/strain/writeoff":
+                qs = parse_qs(parsed.query)
+                req_id = qs.get("request_id", [None])[0]
+                if not req_id:
+                    raise DigesterParseError(
+                        "BSR_BAD_REQUEST", "Query parameter 'request_id' is required"
+                    )
+                order = pipeline.fulfillment.get_writeoff(req_id)
+                if order is None:
+                    self._send_json(
+                        HTTPStatus.NOT_FOUND,
+                        {
+                            "error_code": "BSR_WRITEOFF_NOT_FOUND",
+                            "message": f"No write-off order for request '{req_id}'",
+                            "detail": {"request_id": req_id},
+                        },
+                    )
+                    return
+                self._send_json(HTTPStatus.OK, {"writeoff_order": order.to_dict()})
+                return
+
             self._send_json(
                 HTTPStatus.NOT_FOUND,
                 {"error_code": "BSR_NOT_FOUND", "message": f"Unknown route '{parsed.path}'"},
@@ -165,6 +197,28 @@ class BiogasRequestHandler(BaseHTTPRequestHandler):
                     custom_batches=custom_batches,
                     top_k=top_k,
                     archive=archive,
+                )
+                self._send_json(HTTPStatus.OK, result)
+                return
+
+            if parsed.path == "/api/strain/trial":
+                req_payload = body.get("request", body)
+                custom_batches = body.get("batches")
+                top_k = int(body.get("top_k", 20))
+                result = pipeline.execute_trial(
+                    request_payload=req_payload,
+                    custom_batches=custom_batches,
+                    top_k=top_k,
+                )
+                self._send_json(HTTPStatus.OK, result)
+                return
+
+            if parsed.path == "/api/strain/confirm":
+                request_id = str(body["request_id"])
+                idempotency_key = body.get("idempotency_key")
+                result = pipeline.confirm_trial_shipment(
+                    request_id=request_id,
+                    idempotency_key=str(idempotency_key) if idempotency_key is not None else None,
                 )
                 self._send_json(HTTPStatus.OK, result)
                 return

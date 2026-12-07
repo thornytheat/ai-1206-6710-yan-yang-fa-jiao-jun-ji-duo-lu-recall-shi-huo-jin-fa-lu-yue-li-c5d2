@@ -15,6 +15,7 @@
 | `drum_quota_alloc` | 库存上限约束下的 Hamilton 最大余额整数桶配额分配 | `POST /api/strain/recall` | `src/biogas_strain_recall/drum_quota_alloc/hamilton_allocator.py` `src/biogas_strain_recall/drum_quota_alloc/contracts.py` | `tests/test_drum_quota_alloc.py` |
 | `bio_rule_vault` | SQLite WAL 乐观锁规则发布/回滚与 `config_hash` 广播 | `POST /api/strain/rules/publish` `POST /api/strain/rules/rollback` | `src/biogas_strain_recall/bio_rule_vault/rule_registry.py` `src/biogas_strain_recall/bio_rule_vault/contracts.py` | `tests/test_bio_rule_vault.py` |
 | `strain_ship_log` | 绑定 `config_hash` 的活菌出库池与隔离单台账归档及原子导出 | `GET /api/strain/shiplog` / `CLI shiplog` | `src/biogas_strain_recall/strain_ship_log/shipment_archive.py` `src/biogas_strain_recall/strain_ship_log/contracts.py` | `tests/test_strain_ship_log.py` |
+| `fulfillment_confirm` | 试算单持久化（不扣库存）、备货保留/缺口按现行禁发规则重召回、事务化核销单与幂等确认 | `POST /api/strain/trial` `POST /api/strain/confirm` `GET /api/strain/writeoff` `GET /api/strain/stock` / `CLI trial` `CLI confirm` `CLI stock` | `src/biogas_strain_recall/fulfillment_confirm/confirm_engine.py` `src/biogas_strain_recall/fulfillment_confirm/fulfillment_store.py` `src/biogas_strain_recall/fulfillment_confirm/contracts.py` | `tests/test_fulfillment_confirm.py` |
 
 ## 3. 关键边界条件与防错设计
 | 边界场景 | 潜在风险 | 本项目设计策略 | 代码实现 | 验证测试 |
@@ -25,6 +26,8 @@
 | 极端 Logit 溢出与空正样本除零 | `exp(±500)` 出现 `NaN/Inf` 或无命中查询触发 `ZeroDivisionError` | 采用局部最大值平移 LogSumExp 与 60 位 `Decimal` 精确归一，空池/全掩码返回明确状态码 | `src/biogas_strain_recall/strain_ips_rank/ips_debiaser.py` `src/biogas_strain_recall/culture_tri_hit/tri_path_recall.py` | `tests/test_strain_ips_rank.py::TestStrainIpsRank::test_extreme_logits_shifted_softmax_no_nan_and_exact_decimal_unity` |
 | 异构三路分数直接相加与曝光偏置 | 数值量级较大的一路垄断排序，高活菌长尾批次被首屏偏置淹没 | 使用 RRF 倒数秩融合消除量纲差异，结合裁剪 IPS 权重与动态掩码批不变重排 | `src/biogas_strain_recall/culture_tri_hit/tri_path_recall.py` `src/biogas_strain_recall/strain_ips_rank/ips_debiaser.py` | `tests/test_culture_tri_hit.py::TestCultureTriHit::test_heterogeneous_scale_invariance_under_1000x_multiplier` |
 | 规则变更后下游缓存陈旧复用 | 温控阈值收紧后仍命中旧缓存放行受损菌剂 | 每次发布或回滚生成规范 `config_hash` 并广播清空下游三模块缓存槽位 | `src/biogas_strain_recall/core/bio_wal_store.py` | `tests/test_end_to_end.py::TestEndToEndBiogasRecall::test_cross_module_config_hash_propagation_on_publish_and_rollback` |
+| 试算后库存被其他确认单占用或规则收紧 | 照原单发导致超发，整单重排又打乱已备货 | 逐批决策：合规且余桶充足的备货保留，缺桶/新禁发批次仅对缺口重跑召回与 Hamilton，禁止整单重排 | `src/biogas_strain_recall/fulfillment_confirm/confirm_engine.py` | `tests/test_fulfillment_confirm.py::TestStockDriftRetentionAndReallocation` `tests/test_fulfillment_confirm.py::TestRuleDrivenReRecall` |
+| 多单并发确认同批次超发 / 回执丢失重试重复扣桶 | 并行事务读到相同余桶导致负库存，或重试二次出库 | 单 `BEGIN IMMEDIATE` 写事务 + 条件更新 `available_drums >= ?` 兜底；事务内先查幂等键，重试回放原核销单 | `src/biogas_strain_recall/fulfillment_confirm/service.py` `src/biogas_strain_recall/fulfillment_confirm/fulfillment_store.py` | `tests/test_fulfillment_confirm.py::TestConcurrentConfirmation` `tests/test_fulfillment_confirm.py::TestIdempotentConfirmation` |
 
 ## 4. 核心一致性与工程不变式
 - **模块依赖有向无环**：7 个业务子包仅通过各自公开 `contracts.py` 与 `service.py` 门面交互，共享基础设施收敛于 `core/bio_wal_store.py`，无循环依赖或跨包私有导入。

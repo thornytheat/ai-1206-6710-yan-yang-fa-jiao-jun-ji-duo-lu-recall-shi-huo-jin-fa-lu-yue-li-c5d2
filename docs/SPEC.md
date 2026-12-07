@@ -55,4 +55,22 @@
 - `BSR_RULE_WINDOW_OVERLAP`: 非替代规则生效半开区间与现有活跃规则交叉。
 - `BSR_DEPENDENCY_CYCLE`: 规则依赖图存在有向环。
 - `BSR_READONLY_STORAGE`: SQLite 或 JSON 原子写入遇到只读/非法父路径。
+- `BSR_TRIAL_PLAN_NOT_FOUND`: 确认发货引用了未持久化或不存在的试算单（HTTP 404）。
+- `BSR_INSUFFICIENT_STOCK`: 写事务内某批次出库量超过可发余桶（HTTP 409），整单回滚不产生任何扣减。
+- `BSR_WRITEOFF_NOT_FOUND`: 按 `request_id` 查询不到已确认核销单（HTTP 404）。
 - `EMPTY_RECALL_POOL` / `ALL_BATCHES_QUARANTINED` / `NO_POSITIVE_GROUND_TRUTH`: 零命中或全隔离安全保护状态。
+
+## 5. 试算、确认发货与库存核销 (`fulfillment_confirm`)
+### 5.1 两阶段履约模型
+1. **试算阶段** (`POST /api/strain/trial` / `CLI trial`)：复用三路召回→热失活门禁→IPS 排序→Hamilton 配额全链路，结果以 `trial_allocation_plans` 持久化（状态 `TRIAL_READY`）。试算只登记库存目录（`strain_stock_ledger` 初始余桶），**不产生任何出库扣减**。
+2. **确认阶段** (`POST /api/strain/confirm` / `CLI confirm`)：在单个 `BEGIN IMMEDIATE` 写事务内把试算单落成核销单 `writeoff_orders` 并原子扣减余桶、写 `stock_movement_journal` 流水。
+
+### 5.2 备货保留与缺口重召回
+- 确认时以**当前生效规则**对全部召回批次重跑热失活/效期门禁：被新禁发规则拦截的试算备货整批释放（`source=REALLOCATED`），不进入出库。
+- 仍合规则按库房余桶裁剪：余桶 ≥ 试算量整行保留（`RETAINED`）；余桶不足则保留可发部分（`RETAINED_PARTIAL`）；余桶为 0 则全部转缺口（`REALLOCATED`）。**不整单重排**，未受影响批次的备货原样保留。
+- 仅对缺口桶数重跑召回→门禁→IPS→Hamilton，重排输入的批次容量已扣除本单保留量，避免同一库存被重复分配。
+
+### 5.3 并发与幂等不变式
+- 所有确认经 `BioWalStore.run_write_tx` 串行化；扣减 SQL 带 `available_drums >= ?` 条件，超发时 `rowcount=0` 触发 `BSR_INSUFFICIENT_STOCK` 并回滚整事务，保证同批次总出库永不超过可发余桶。
+- 幂等查询在同一写事务内先于任何扣减执行：同 `request_id`（或显式 `idempotency_key`，带唯一索引）重试直接返回原核销单，不重复扣桶；回执丢失场景安全。
+- 核销单内置对账块：`lines_total == total_shipped_drums` 且每桶扣减满足 `available_before - available_after == shipped_drums`，全局满足 `initial == available + shipped`。

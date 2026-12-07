@@ -1,0 +1,33 @@
+{
+  "schema_version": "2026.12",
+  "initial_policy": {
+    "rule_version": 1,
+    "effective_from_utc": "2026-01-01T00:00:00Z",
+    "effective_until_utc": "2027-01-01T00:00:00Z",
+    "max_transit_temp_c": 10.5,
+    "max_thermal_excursion_hours": 4.0,
+    "max_transit_duration_hours": 72.0,
+    "min_viability_cfu_ratio": 0.65,
+    "allow_thermophilic_buffer_c": 2.0,
+    "ips_propensity_floor": 0.08,
+    "ips_weight_cap": 12.5,
+    "softmax_temperature": 1.0,
+    "rrf_k": 60,
+    "quarantine_severity_thresholds": {
+      "critical_temp_c": 16.0,
+      "critical_excursion_hours": 8.0
+    }
+  },
+  "regime_bounds": {
+    "mesophilic": {
+      "temp_min_c": 30.0,
+      "temp_max_c": 44.0,
+      "default_vfa_ceiling_mg_l": 4500.0
+    },
+    "thermophilic": {
+      "temp_min_c": 48.0,
+      "temp_max_c": 62.0,
+      "default_vfa_ceiling_mg_l": 6500.0
+    }
+  }
+}

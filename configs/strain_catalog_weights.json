@@ -1,0 +1,40 @@
+{
+  "path_weights": {
+    "substrate_bm25": 0.40,
+    "methanogen_cosine": 0.35,
+    "transit_viability": 0.25
+  },
+  "bm25_params": {
+    "k1": 1.5,
+    "b": 0.75,
+    "avg_substrate_terms": 4.0
+  },
+  "substrate_idf": {
+    "brewery_spent": 1.85,
+    "starch_slurry": 1.72,
+    "landfill_leachate": 2.40,
+    "municipal_sludge": 1.45,
+    "abattoir_lipids": 2.15,
+    "pharma_solvent": 2.85,
+    "dairy_whey": 1.90,
+    "paper_black_liquor": 2.60,
+    "high_ammonia": 2.30,
+    "high_vfa": 2.05
+  },
+  "logit_weights": {
+    "rrf_fusion": 3.40,
+    "ips_utility": 2.10,
+    "viability_margin": 1.65,
+    "load_headroom": 1.25
+  },
+  "position_propensity_curve": {
+    "1": 0.85,
+    "2": 0.62,
+    "3": 0.44,
+    "4": 0.28,
+    "5": 0.16,
+    "6": 0.09,
+    "7": 0.04,
+    "8": 0.015
+  }
+}

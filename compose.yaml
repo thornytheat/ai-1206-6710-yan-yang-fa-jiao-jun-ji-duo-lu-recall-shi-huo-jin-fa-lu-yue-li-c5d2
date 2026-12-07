@@ -1,0 +1,19 @@
+services:
+  biogas-strain-recall:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "19210:8000"
+    environment:
+      BSR_HOST: "0.0.0.0"
+      BSR_PORT: "8000"
+      BSR_DB_PATH: "/app/data/biogas_strain_recall.sqlite3"
+      BSR_CONFIG_DIR: "/app/configs"
+      BSR_SAMPLE_DIR: "/app/sample_data"
+      BSR_EXPORT_DIR: "/app/data/exports"
+    volumes:
+      - bsr_recall_data:/app/data
+
+volumes:
+  bsr_recall_data:

@@ -1,0 +1,50 @@
+[
+  {
+    "request_id": "REQ-DEG-EXPIRED-BOUNDARY-01",
+    "plant_id": "WWTP-LEACHATE-BOUNDARY",
+    "temperature_regime": "mesophilic",
+    "target_temp_c": 36.0,
+    "cod_load_mg_l": 24000.0,
+    "vfa_tolerance_mg_l": 3800.0,
+    "ammonia_nh4_mg_l": 2200.0,
+    "ph_target": 7.1,
+    "target_drums": 12,
+    "requested_at_utc": "2026-12-06T06:00:00Z",
+    "transit_eta_hours": 18.0,
+    "ambient_route_temp_c": 11.2,
+    "substrate_tags": ["landfill_leachate", "high_ammonia"],
+    "desired_methanogen_profile": [0.75, 0.86, 0.70, 0.58, 0.62, 0.76]
+  },
+  {
+    "request_id": "REQ-DEG-ZERO-HIT-EXTREME-02",
+    "plant_id": "WWTP-EXTREME-SOLVENT",
+    "temperature_regime": "thermophilic",
+    "target_temp_c": 58.0,
+    "cod_load_mg_l": 95000.0,
+    "vfa_tolerance_mg_l": 12000.0,
+    "ammonia_nh4_mg_l": 8500.0,
+    "ph_target": 7.4,
+    "target_drums": 8,
+    "requested_at_utc": "2026-12-06T06:30:00Z",
+    "transit_eta_hours": 84.0,
+    "ambient_route_temp_c": 18.5,
+    "substrate_tags": ["unknown_fluoropolymer_effluent"],
+    "desired_methanogen_profile": [0.1, 0.1, 0.1, 0.1, 0.1, 0.1]
+  },
+  {
+    "request_id": "REQ-DEG-NAIVE-TZ-03",
+    "plant_id": "WWTP-TZ-MISSING",
+    "temperature_regime": "mesophilic",
+    "target_temp_c": 38.0,
+    "cod_load_mg_l": 18000.0,
+    "vfa_tolerance_mg_l": 2800.0,
+    "ammonia_nh4_mg_l": 1400.0,
+    "ph_target": 7.0,
+    "target_drums": 5,
+    "requested_at_utc": "2026-12-06T06:15:00",
+    "transit_eta_hours": 16.0,
+    "ambient_route_temp_c": 7.5,
+    "substrate_tags": ["municipal_sludge"],
+    "desired_methanogen_profile": [0.80, 0.50, 0.75, 0.70, 0.60, 0.35]
+  }
+]

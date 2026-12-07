@@ -1,0 +1,34 @@
+[
+  {
+    "request_id": "REQ-WWTP-SH-20261206-01",
+    "plant_id": "WWTP-EAST-BREWERY-04",
+    "temperature_regime": "mesophilic",
+    "target_temp_c": 37.5,
+    "cod_load_mg_l": 21500.0,
+    "vfa_tolerance_mg_l": 3400.0,
+    "ammonia_nh4_mg_l": 1900.0,
+    "ph_target": 7.2,
+    "target_drums": 15,
+    "requested_at_utc": "2026-12-06T14:00:00+08:00",
+    "transit_eta_hours": 24.0,
+    "ambient_route_temp_c": 8.5,
+    "substrate_tags": ["brewery_spent", "starch_slurry", "high_vfa"],
+    "desired_methanogen_profile": [0.88, 0.56, 0.78, 0.65, 0.60, 0.36]
+  },
+  {
+    "request_id": "REQ-WWTP-ZJ-20261206-02",
+    "plant_id": "WWTP-PULP-THERM-09",
+    "temperature_regime": "thermophilic",
+    "target_temp_c": 55.0,
+    "cod_load_mg_l": 33000.0,
+    "vfa_tolerance_mg_l": 5200.0,
+    "ammonia_nh4_mg_l": 2400.0,
+    "ph_target": 7.5,
+    "target_drums": 10,
+    "requested_at_utc": "2026-12-06T06:00:00Z",
+    "transit_eta_hours": 20.0,
+    "ambient_route_temp_c": 9.0,
+    "substrate_tags": ["paper_black_liquor", "high_vfa", "starch_slurry"],
+    "desired_methanogen_profile": [0.60, 0.90, 0.82, 0.70, 0.64, 0.62]
+  }
+]
